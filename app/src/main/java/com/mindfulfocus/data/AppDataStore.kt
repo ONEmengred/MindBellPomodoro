@@ -61,6 +61,19 @@ class AppDataStore(private val context: Context) {
         }
     }
 
+    /** Clear all runtime snapshots in one transaction; settings and task names survive. */
+    suspend fun stopAllSessions() {
+        context.dataStore.edit { prefs ->
+            SessionType.entries.forEach { type ->
+                val snapshot = prefs[sessionKey(type)]?.let { decodeSnapshot(it) }
+                    ?: SessionSnapshot(type = type)
+                prefs[sessionKey(type)] = json.encodeToString(
+                    SessionSnapshot.serializer(), com.mindfulfocus.core.TimerEngine.stop(snapshot)
+                )
+            }
+        }
+    }
+
     fun observeAllSessions(): Flow<Map<SessionType, SessionSnapshot>> =
         context.dataStore.data.map { prefs ->
             SessionType.entries.associateWith { type ->

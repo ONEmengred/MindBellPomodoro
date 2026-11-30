@@ -39,6 +39,7 @@ import com.mindfulfocus.ui.formatDuration
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * 自检页：把「铃不响」拆成可以逐项确认的事实。
@@ -52,10 +53,12 @@ import java.util.Locale
 @Composable
 fun DiagnosticsCard(now: Long, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val controller = (context.applicationContext as com.mindfulfocus.MindFocusApp).container.controller
     val diag by DiagLog.state.collectAsState()
     val timeFormat = SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA)
 
-    val notifier = AlertNotifier(context)
+    val notifier = (context.applicationContext as com.mindfulfocus.MindFocusApp).container.alertNotifier
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -148,10 +151,16 @@ fun DiagnosticsCard(now: Long, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(onClick = { AlarmScheduler.scheduleTest(context, 10_000L) }) {
+                OutlinedButton(onClick = { scope.launch {
+                    controller.prepareAlertTest()
+                    AlarmScheduler.scheduleTest(context, 10_000L)
+                } }) {
                     Text("10 秒后测试闹钟")
                 }
-                OutlinedButton(onClick = { notifier.ring("自检 · 测试通知", "看到这条说明通知通路是通的") }) {
+                OutlinedButton(onClick = { scope.launch {
+                    controller.prepareAlertTest()
+                    notifier.ring("自检 · 测试通知", "看到这条说明通知通路是通的")
+                } }) {
                     Text("发测试通知")
                 }
                 OutlinedButton(onClick = { TimerForegroundService.start(context) }) {

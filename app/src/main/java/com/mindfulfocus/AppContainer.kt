@@ -6,6 +6,7 @@ import com.mindfulfocus.audio.ToneSynth
 import com.mindfulfocus.audio.VibrationManager
 import com.mindfulfocus.core.DiagLog
 import com.mindfulfocus.core.SessionController
+import com.mindfulfocus.core.TaskRemovalState
 import com.mindfulfocus.data.AppDataStore
 import com.mindfulfocus.data.AppDatabase
 import com.mindfulfocus.service.AlertNotifier
@@ -22,6 +23,7 @@ class AppContainer(context: Context) {
         DiagLog.attach(context)
     }
 
+    val taskRemovalState = TaskRemovalState(context.applicationContext)
     val dataStore = AppDataStore(context.applicationContext)
     val database = AppDatabase.get(context)
     private val synth = ToneSynth()
@@ -33,11 +35,12 @@ class AppContainer(context: Context) {
         history = database.historyDao(),
         bellPlayer = bellPlayer,
         vibration = vibration,
-        synth = synth
+        synth = synth,
+        taskRemoval = taskRemovalState
     )
 
     /** Shared notification surface (foreground service + alarm receiver). */
-    val alertNotifier = AlertNotifier(context.applicationContext)
+    val alertNotifier = AlertNotifier(context.applicationContext, taskRemovalState)
 
     val historyDao get() = database.historyDao()
 }

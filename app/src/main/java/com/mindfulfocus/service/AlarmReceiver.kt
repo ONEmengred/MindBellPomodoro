@@ -29,6 +29,15 @@ class AlarmReceiver : BroadcastReceiver() {
         app.applicationScope.launch {
             try {
                 val container = app.container
+                container.controller.finishTaskRemoval()
+                if (container.taskRemovalState.isStopped) {
+                    container.taskRemovalState.ifStopped { AlarmScheduler.cancelAll(app) }
+                    return@launch
+                }
+                if (isTest && !container.taskRemovalState.consumeTestAlarm(
+                        intent.getLongExtra(AlarmScheduler.EXTRA_TEST_GENERATION, 0L))) {
+                    return@launch
+                }
                 container.alertNotifier.ensureChannels()
                 DiagLog.alarmFired()
 
@@ -50,7 +59,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 AlarmScheduler.scheduleNext(app, next)
 
                 // Bring the foreground service (and its live countdown) back if it died.
-                if (all.values.any { it.status == RunStatus.RUNNING }) {
+                if (!container.taskRemovalState.isStopped && all.values.any { it.status == RunStatus.RUNNING }) {
                     try {
                         TimerForegroundService.start(app)
                     } catch (e: Exception) {

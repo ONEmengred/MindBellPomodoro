@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.mindfulfocus.MainActivity
 import com.mindfulfocus.R
 import com.mindfulfocus.core.PomodoroPhase
+import com.mindfulfocus.core.TaskRemovalState
 import com.mindfulfocus.core.TimerEvent
 
 /**
@@ -28,7 +29,7 @@ import com.mindfulfocus.core.TimerEvent
  *    carries no sound of its own: the bell itself is synthesised by
  *    [com.mindfulfocus.audio.ToneSynth], and a channel sound would double-ring.
  */
-class AlertNotifier(private val context: Context) {
+class AlertNotifier(private val context: Context, private val taskRemoval: TaskRemovalState) {
 
     private val manager: NotificationManager
         get() = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -91,7 +92,7 @@ class AlertNotifier(private val context: Context) {
     }
 
     /** Fire one visual heads-up alert; sound/haptics belong to the timer event. */
-    fun ring(title: String, text: String) {
+    fun ring(title: String, text: String) = taskRemoval.ifActive {
         wakeBriefly()
         post(
             ID_ALERT,
@@ -159,9 +160,9 @@ class AlertNotifier(private val context: Context) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun post(id: Int, notification: Notification) {
+    private fun post(id: Int, notification: Notification) = taskRemoval.ifActive {
         // Posting without the runtime permission throws on some OEM builds; skip quietly.
-        if (!hasPermission()) return
+        if (!hasPermission()) return@ifActive
         try {
             manager.notify(id, notification)
         } catch (_: SecurityException) {

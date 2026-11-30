@@ -313,6 +313,13 @@ object TimerEngine {
                 pendingBellEpochs = snapshot.pendingBellEpochs.map { it + pauseDuration },
                 pausedRemainingMs = 0L,
                 pausedAtEpochMs = 0L,
+                // pause() banks the partial focus for the frozen display. Once running,
+                // focusMs() derives that same partial from the shifted phase timestamps.
+                focusAccumulatedMs = if (snapshot.type == SessionType.RANDOM_MINDFUL &&
+                    snapshot.randomPhase == RandomPhase.FOCUS && snapshot.phaseTotalMs > 0L
+                ) (snapshot.focusAccumulatedMs -
+                    (snapshot.phaseTotalMs - snapshot.pausedRemainingMs).coerceIn(0L, snapshot.phaseTotalMs)
+                ).coerceAtLeast(0L) else snapshot.focusAccumulatedMs,
                 runStartedEpochMs = now
             )
         }

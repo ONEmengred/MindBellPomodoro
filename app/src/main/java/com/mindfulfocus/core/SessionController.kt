@@ -8,6 +8,8 @@ import com.mindfulfocus.data.AppDataStore
 import com.mindfulfocus.data.HistoryDao
 import com.mindfulfocus.data.MeditationRecord
 import com.mindfulfocus.data.PomodoroRecord
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -29,13 +31,20 @@ class SessionController(
     private val bellPlayer: BellPlayer,
     private val vibration: VibrationManager,
     private val synth: ToneSynth,
+    private val taskRemoval: TaskRemovalState,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val random: Random = Random.Default
 ) {
 
     // ---------- observed state ----------
-    fun observeSession(type: SessionType): Flow<SessionSnapshot> = store.observeSession(type)
-    fun observeAllSessions(): Flow<Map<SessionType, SessionSnapshot>> = store.observeAllSessions()
+    fun observeSession(type: SessionType): Flow<SessionSnapshot> = flow {
+        finishTaskRemoval()
+        emitAll(store.observeSession(type))
+    }
+    fun observeAllSessions(): Flow<Map<SessionType, SessionSnapshot>> = flow {
+        finishTaskRemoval()
+        emitAll(store.observeAllSessions())
+    }
 
     /**
      * Serialises everything that both reads and writes snapshots.
@@ -60,32 +69,39 @@ class SessionController(
         store.updatePomodoroSettings(block)
 
     // ---------- start commands ----------
-    suspend fun startIntervalBell() {
+    suspend fun startIntervalBell() = mutex.withLock {
+        prepareNewStart()
         val s = (store.observeIntervalBellSettings().firstValue())
         store.saveSession(TimerEngine.startIntervalBell(s, now()))
     }
 
-    suspend fun startMeditation() {
+    suspend fun startMeditation() = mutex.withLock {
+        prepareNewStart()
         val s = store.observeMeditationSettings().firstValue()
         store.saveSession(TimerEngine.startMeditation(s, now()))
         // Ring the opening bell immediately when the sitting begins.
         if (s.startBell) {
-            try { bellPlayer.play(s.sound, s.volumePercent) } catch (_: Exception) {}
-            if (s.vibrate) try { vibration.vibrate() } catch (_: Exception) {}
+            taskRemoval.ifActive {
+                try { bellPlayer.play(s.sound, s.volumePercent) } catch (_: Exception) {}
+                if (s.vibrate) try { vibration.vibrate() } catch (_: Exception) {}
+            }
         }
     }
 
-    suspend fun startRandomMindful() {
+    suspend fun startRandomMindful() = mutex.withLock {
+        prepareNewStart()
         val s = store.observeRandomMindfulSettings().firstValue()
         store.saveSession(TimerEngine.startRandomMindful(s, now(), random))
     }
 
     suspend fun setPomodoroTaskName(name: String) = mutex.withLock {
+        recoverTaskRemoval()
         val snap = store.session(SessionType.POMODORO)
         store.saveSession(snap.copy(taskName = name))
     }
 
     suspend fun startPomodoro() = mutex.withLock {
+        prepareNewStart()
         val s = store.observePomodoroSettings().firstValue()
         val snap = store.session(SessionType.POMODORO)
         store.saveSession(TimerEngine.startPomodoro(s, now(), snap.taskName))
@@ -93,6 +109,7 @@ class SessionController(
 
     /** Start the next pomodoro phase after a boundary pause. */
     suspend fun startNextPomodoroPhase() = mutex.withLock {
+        prepareNewStart()
         val snap = store.session(SessionType.POMODORO)
         val settings = store.observePomodoroSettings().firstValue()
         store.saveSession(
@@ -102,20 +119,63 @@ class SessionController(
 
     // ---------- pause / resume / stop ----------
     suspend fun pause(type: SessionType) = mutex.withLock {
+        recoverTaskRemoval()
         val s = store.session(type)
         store.saveSession(TimerEngine.pause(s, now()))
     }
 
     suspend fun resume(type: SessionType) = mutex.withLock {
+        recoverTaskRemoval()
         val s = store.session(type)
         store.saveSession(TimerEngine.resume(s, now()))
     }
 
     suspend fun stop(type: SessionType) = mutex.withLock {
+        recoverTaskRemoval()
         val s = store.session(type)
         // Bank whatever was really practised before the snapshot is wiped.
         recordDrafts(SessionAccounting.draftsForStop(s, now()))
         store.saveSession(TimerEngine.stop(s))
+    }
+
+    /** Called synchronously by the service before launching durable cleanup. */
+    fun requestTaskRemoval() {
+        taskRemoval.requestStop(now())
+        bellPlayer.stopAll()
+        synth.stopAll()
+        vibration.cancel()
+    }
+
+    /** Keep the service available for task-removal callbacks until the last bell ends. */
+    val hasActivePlayback: Boolean get() = bellPlayer.hasActivePlayback || synth.hasActivePlayback
+
+    suspend fun finishTaskRemoval() = mutex.withLock { recoverTaskRemoval() }
+
+    /** A user-requested diagnostic is a new explicit alert, never an automatic restart. */
+    suspend fun prepareAlertTest() = mutex.withLock { prepareNewStart() }
+
+    private suspend fun prepareNewStart() {
+        recoverTaskRemoval()
+        taskRemoval.activate()
+    }
+
+    /** Replayable: history first, then one atomic snapshot reset, then settle the journal. */
+    private suspend fun recoverTaskRemoval() {
+        val stoppedAt = taskRemoval.pendingStopAt
+        if (stoppedAt <= 0L) return
+        val all = store.observeAllSessions().firstValue()
+        for ((type, snapshot) in all) {
+            // Stable negative IDs are reserved for task-removal records. A crash between
+            // Room and DataStore commits can safely replay these inserts without duplicates.
+            val id = -(stoppedAt * 16 + type.ordinal * 2 + 1)
+            val result = tickSnapshot(snapshot, stoppedAt, Random(stoppedAt))
+            val finished = SessionAccounting.draftsForTick(snapshot, result)
+            val partial = SessionAccounting.draftsForStop(result.snapshot, stoppedAt)
+            recordDrafts(finished, tickRecordId(snapshot))
+            recordDrafts(partial, id)
+        }
+        store.stopAllSessions()
+        taskRemoval.markSettled()
     }
 
     // ---------- the tick ----------
@@ -125,6 +185,8 @@ class SessionController(
      * returning to foreground.
      */
     suspend fun tickAll(): List<TimerEvent> = mutex.withLock {
+        recoverTaskRemoval()
+        if (taskRemoval.isStopped) return@withLock emptyList()
         val t = now()
         val all = store.observeAllSessions().firstValue()
         val out = mutableListOf<TimerEvent>()
@@ -134,11 +196,24 @@ class SessionController(
             // Skip pomodoro phases that are waiting at a boundary (no countdown).
             if (type == SessionType.POMODORO && snap.phaseEndEpochMs <= 0L) continue
 
-            val result = when (type) {
+            val result = tickSnapshot(snap, t, random)
+
+            // Commit history before advancing the snapshot. Stable IDs make a crash
+            // between these stores replayable, including removal during a completed tick.
+            recordDrafts(SessionAccounting.draftsForTick(snap, result), tickRecordId(snap))
+            if (result.snapshot != snap) store.saveSession(result.snapshot)
+            result.events.forEach { deliver(it) }
+            out.addAll(result.events)
+        }
+        out
+    }
+
+    private suspend fun tickSnapshot(snap: SessionSnapshot, t: Long, rng: Random): TickResult {
+        return when (snap.type) {
                 SessionType.INTERVAL_BELL -> {
                     val s = store.observeIntervalBellSettings().firstValue()
                     TimerEngine.tick(
-                        snap, t, random,
+                        snap, t, rng,
                         intervalSettings = s,
                         intervalSound = Triple(s.sound, s.volumePercent, s.vibrate)
                     )
@@ -146,7 +221,7 @@ class SessionController(
                 SessionType.MEDITATION -> {
                     val s = store.observeMeditationSettings().firstValue()
                     TimerEngine.tick(
-                        snap, t, random,
+                        snap, t, rng,
                         meditationEndBell = s.endBell,
                         medSound = Triple(s.sound, s.volumePercent, s.vibrate)
                     )
@@ -154,7 +229,7 @@ class SessionController(
                 SessionType.RANDOM_MINDFUL -> {
                     val s = store.observeRandomMindfulSettings().firstValue()
                     TimerEngine.tick(
-                        snap, t, random,
+                        snap, t, rng,
                         randomSettings = s,
                         randomSound = Triple(s.sound, s.volumePercent, s.vibrate)
                     )
@@ -162,28 +237,22 @@ class SessionController(
                 SessionType.POMODORO -> {
                     val s = store.observePomodoroSettings().firstValue()
                     TimerEngine.tick(
-                        snap, t, random,
+                        snap, t, rng,
                         pomodoroSettings = s,
                         pomoSound = Triple(s.sound, s.volumePercent, s.vibrate)
                     )
                 }
             }
-
-            if (result.snapshot != snap) store.saveSession(result.snapshot)
-            // 记账必须用 tick 之前的快照：引擎重置会话后，真实时长就只剩事件里那一份了。
-            recordDrafts(SessionAccounting.draftsForTick(snap, result))
-            result.events.forEach { deliver(it) }
-            out.addAll(result.events)
-        }
-        out
     }
 
     /** Preview a blind-box sound from the settings screen (点选即试听). */
     fun previewBlindSound(sound: BlindBoxSound, volumePercent: Int) {
-        try { synth.playBlind(sound, volumePercent) } catch (e: Exception) { Log.w("ToneSynth", "play failed", e) }
+        taskRemoval.ifActive {
+            try { synth.playBlind(sound, volumePercent) } catch (e: Exception) { Log.w("ToneSynth", "play failed", e) }
+        }
     }
 
-    private fun deliver(event: TimerEvent) {
+    private fun deliver(event: TimerEvent) = taskRemoval.ifActive {
         when (event) {
             is TimerEvent.Ring -> {
                 try { bellPlayer.play(event.sound, event.volumePercent) } catch (e: Exception) { Log.w("BellPlayer", "play failed", e) }
@@ -201,12 +270,18 @@ class SessionController(
         }
     }
 
+    // Even IDs identify completed phases, odd IDs identify task-removal partials.
+    // Epoch-based negative IDs do not overlap Room's positive auto-generated IDs.
+    private fun tickRecordId(snapshot: SessionSnapshot): Long =
+        -(snapshot.phaseEndEpochMs * 16 + snapshot.type.ordinal * 2)
+
     /** Write exactly what [SessionAccounting] decided, nothing inferred from settings. */
-    private suspend fun recordDrafts(drafts: HistoryDrafts) {
+    private suspend fun recordDrafts(drafts: HistoryDrafts, stopRecordId: Long = 0L) {
         if (drafts.isEmpty) return
         for (d in drafts.meditations) {
             history.insertMeditation(
                 MeditationRecord(
+                    id = stopRecordId,
                     startedAtEpochMs = d.startedAtEpochMs,
                     practicedMs = d.practicedMs,
                     plannedMs = d.plannedMs,
@@ -217,6 +292,7 @@ class SessionController(
         for (f in drafts.focuses) {
             history.insertPomodoro(
                 PomodoroRecord(
+                    id = stopRecordId,
                     startedAtEpochMs = f.startedAtEpochMs,
                     phase = if (f.origin == FocusOrigin.POMODORO) {
                         PomodoroRecord.PHASE_FOCUS

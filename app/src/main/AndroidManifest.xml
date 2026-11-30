@@ -43,6 +43,7 @@
         <!-- Foreground service that keeps all four timing sessions alive in background -->
         <service
             android:name=".service.TimerForegroundService"
+            android:stopWithTask="false"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
