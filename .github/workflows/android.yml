@@ -7,6 +7,13 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+  schedule:
+    # Monday 09:00 Asia/Shanghai; scheduled runs use the default branch.
+    - cron: '0 1 * * 1'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,8 +21,8 @@ permissions:
 env:
   # 仓库里没有 gradle-wrapper.jar（只用 Gradle 版本号描述），CI 用 setup-gradle 提供 gradle
   GRADLE_VERSION: '8.9'
-  # 配了签名 secrets 才会构建 release 包
-  HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+  # Only push/manual runs may use release signing material.
+  HAS_KEYSTORE: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.KEYSTORE_BASE64 != '' }}
 
 jobs:
   build:
@@ -84,3 +91,7 @@ jobs:
           name: test-report
           path: app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
+
+      - name: Clean up signing material
+        if: always() && env.HAS_KEYSTORE == 'true'
+        run: rm -f keystore.properties "$RUNNER_TEMP/keystore/release.jks"
