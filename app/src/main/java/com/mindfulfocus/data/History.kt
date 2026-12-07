@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
@@ -47,10 +48,10 @@ data class PomodoroRecord(
 
 @Dao
 interface HistoryDao {
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMeditation(record: MeditationRecord)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPomodoro(record: PomodoroRecord)
 
     @Query("SELECT * FROM meditation_records ORDER BY startedAtEpochMs DESC")

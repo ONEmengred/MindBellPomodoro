@@ -61,6 +61,19 @@ class AppDataStore(private val context: Context) {
         }
     }
 
+    /** Clear all runtime snapshots in one transaction; settings and task names survive. */
+    suspend fun stopAllSessions() {
+        context.dataStore.edit { prefs ->
+            SessionType.entries.forEach { type ->
+                val snapshot = prefs[sessionKey(type)]?.let { decodeSnapshot(it) }
+                    ?: SessionSnapshot(type = type)
+                prefs[sessionKey(type)] = json.encodeToString(
+                    SessionSnapshot.serializer(), com.mindfulfocus.core.TimerEngine.stop(snapshot)
+                )
+            }
+        }
+    }
+
     fun observeAllSessions(): Flow<Map<SessionType, SessionSnapshot>> =
         context.dataStore.data.map { prefs ->
             SessionType.entries.associateWith { type ->
@@ -114,6 +127,16 @@ class AppDataStore(private val context: Context) {
         }
 
     suspend fun savePomodoroSettings(settings: PomodoroSettings) {
-        context.dataStore.edit { it[pomodoroSettingsKey] = json.encodeToString(PomodoroSettings.serializer(), settings) }
+        updatePomodoroSettings { settings }
+    }
+
+    /** Transform the persisted value atomically, including rapid slider/switch edits. */
+    suspend fun updatePomodoroSettings(block: (PomodoroSettings) -> PomodoroSettings) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[pomodoroSettingsKey]?.let {
+                runCatching { json.decodeFromString(PomodoroSettings.serializer(), it) }.getOrNull()
+            } ?: PomodoroSettings()
+            prefs[pomodoroSettingsKey] = json.encodeToString(PomodoroSettings.serializer(), block(current))
+        }
     }
 }

@@ -32,6 +32,28 @@ class ToneSynth {
 
     private val handler = Handler(Looper.getMainLooper())
     private val random = Random.Default
+    private val playbackLock = Any()
+    private val activeTracks = mutableSetOf<AudioTrack>()
+    private var playbackGeneration = 0L
+    private var pendingRenders = 0
+
+    /** Keep the service alive through synthesis and the final audible tail. */
+    val hasActivePlayback: Boolean
+        get() = synchronized(playbackLock) { pendingRenders > 0 || activeTracks.isNotEmpty() }
+
+    /** Cancel existing tracks and invalidate any PCM that is still being rendered. */
+    fun stopAll() = synchronized(playbackLock) {
+        playbackGeneration++
+        pendingRenders = 0
+        handler.removeCallbacksAndMessages(null)
+        activeTracks.forEach { track ->
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+        activeTracks.clear()
+    }
 
     // ------------------------------------------------------------------
     // Public sounds
@@ -178,9 +200,21 @@ class ToneSynth {
     private fun renderAndPlay(recipe: Recipe, volumePercent: Int) {
         val level = (volumePercent.coerceIn(0, 100) / 100.0)
         if (level <= 0.0 || recipe.tones.isEmpty()) return
-        val pcm = render(recipe, level)
-        if (pcm.isEmpty()) return
-        playPcm(pcm)
+        val generation = synchronized(playbackLock) {
+            pendingRenders++
+            playbackGeneration
+        }
+        try {
+            // Keep rendering visible until playPcm has registered its track, without
+            // holding the lock during synthesis: stopAll must silence tracks promptly.
+            val pcm = render(recipe, level)
+            if (pcm.isNotEmpty()) playPcm(pcm, generation)
+        } finally {
+            synchronized(playbackLock) {
+                // stopAll resets the count; an old render must not decrement a new one.
+                if (generation == playbackGeneration) pendingRenders--
+            }
+        }
     }
 
     private fun render(recipe: Recipe, level: Double): ShortArray {
@@ -263,7 +297,8 @@ class ToneSynth {
         }
     }
 
-    private fun playPcm(pcm: ShortArray) {
+    private fun playPcm(pcm: ShortArray, generation: Long) = synchronized(playbackLock) {
+        if (generation != playbackGeneration) return@synchronized
         val track = try {
             AudioTrack.Builder()
                 .setAudioAttributes(
@@ -285,7 +320,7 @@ class ToneSynth {
                 .setBufferSizeInBytes(pcm.size * 2)
                 .build()
         } catch (t: Throwable) {
-            return
+            return@synchronized
         }
 
         try {
@@ -293,11 +328,19 @@ class ToneSynth {
             track.play()
         } catch (t: Throwable) {
             runCatching { track.release() }
-            return
+            return@synchronized
         }
 
+        activeTracks.add(track)
         val durationMs = (pcm.size.toLong() * 1000L / SAMPLE_RATE) + 250L
-        handler.postDelayed({ runCatching { track.release() } }, durationMs)
+        handler.postDelayed({
+            synchronized(playbackLock) {
+                // stopAll may already have released this track while this callback
+                // was waiting for the lock. Never release a track twice.
+                if (activeTracks.remove(track)) runCatching { track.release() }
+            }
+        }, durationMs)
+        Unit
     }
 
     companion object {
