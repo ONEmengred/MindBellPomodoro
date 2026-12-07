@@ -10,7 +10,9 @@ Kotlin + Jetpack Compose + Material 3，单模块，minSdk 26 / targetSdk 35 / c
 
 ## 下载
 
-到 [Releases](https://github.com/ONEmengred/MindBellPomodoro/releases/latest) 下 `MindBellPomodoro-1.0.3-release.apk`，装上就能用，Android 8.0 及以上。
+当前稳定版是 [1.0.3](https://github.com/ONEmengred/MindBellPomodoro/releases/tag/v1.0.3)，下载 `MindBellPomodoro-1.0.3-release.apk`，支持 Android 8.0 及以上。
+
+1.0.4 的源码已更新，改动与验证进度见 [1.0.4 发布说明](docs/release-1.0.4.md)。在原始签名密钥恢复并完成签名验证前，不把未签名构建或 debug 包当作正式升级包；未签名 APK 不能直接安装，debug 包也不能覆盖已安装的 1.0.3 正式版。
 
 不想装现成的包可以自己编译，见文末。
 
@@ -24,7 +26,9 @@ Kotlin + Jetpack Compose + Material 3，单模块，minSdk 26 / targetSdk 35 / c
 
 三个模式都支持开始、暂停、继续、停止，铃声、音量、振动都能调。
 
-番茄钟就是常见的那套：专注 25、短休息 5、长休息 15，都能改；可以设几个番茄之后进长休息、要不要自动进入下一阶段、当前在做什么任务；结束时响铃、发通知、振动，并记下番茄数和专注时长。
+番茄钟就是常见的那套：专注 25、短休息 5、长休息 15，都能改；可以设几个番茄之后进长休息、要不要自动进入下一阶段、当前在做什么任务；结束时按设置响铃、发通知、振动，并记下番茄数和专注时长。任务名会随当前会话保存，后续编辑不会改写已完成的记录。
+
+设置页支持正念铃与番茄钟的独立提醒选项。移除最近任务会停止当前计时、通知和待触发闹钟，再次打开后可主动重新开始。应用关闭云备份和设备迁移备份，设置与历史保存在当前设备；清除数据或卸载前请留意数据会丢失。
 
 统计页有累计的冥想时长、番茄数、专注总时长，以及一条条历史记录。所有设置和历史都存在本机（DataStore + Room），不联网、不用账号。
 
@@ -44,7 +48,7 @@ Kotlin + Jetpack Compose + Material 3，单模块，minSdk 26 / targetSdk 35 / c
 
 1. 前台服务每秒 tick，常驻通知里直接显示还剩多久（`专注 12:34`），盲盒模式下按设置隐藏数字。
 2. 每次 tick 之后把最近的待触发时刻交给 `AlarmManager.setAlarmClock`，它精确、不受 Doze 影响、进程被杀也会触发；失败时依次降级到 `setExactAndAllowWhileIdle`、`setAndAllowWhileIdle`。闹钟到点由 `AlarmReceiver` 补跑一次 tick，再排下一个。
-3. 每次铃响都发一条高优先级通知并振动，媒体音量小或者手机静音时不至于完全没感知。
+3. 铃声、震动和阶段通知分别遵循对应模式的设置；开启通知或震动后，即使媒体音量较小也能提供额外提醒。
 
 反过来，如果某个铃在 App 被冻结期间早就该响了（迟到超过 20 秒），重新打开 App 时不会补响，只把状态推到正确位置。免得一进 App 被突然的一声铃吓到。
 
@@ -84,7 +88,7 @@ app/src/main/java/com/mindfulfocus/
     ├── pomodoro/                番茄钟
     └── history/                 统计
 
-app/src/test/java/com/mindfulfocus/core/TimerEngineTest.kt   计时逻辑单元测试，20 个用例
+app/src/test/java/com/mindfulfocus/   计时逻辑、持久化与生命周期回归测试
 ```
 
 ## 构建
@@ -116,9 +120,9 @@ keyPassword=******
 
 ### CI
 
-`.github/workflows/android.yml` 在每次 push 或 PR 到 main、推送 `v*` 标签及手动触发时跑单元测试和 `assembleDebug`，把 APK 和测试报告作为 artifact 上传；每周一北京时间 09:00 也会对主分支执行一次检查。同一分支的新运行会取消尚未完成的旧运行。
+`.github/workflows/android.yml` 在每次 push 或 PR 到 main、推送 `v*` 标签及手动触发时执行 `lintDebug`、单元测试、`assembleDebug` 和 `assembleRelease`，上传 APK、lint 和测试报告；每周一北京时间 09:00 也会对主分支执行一次检查。同一分支的新运行会取消尚未完成的旧运行。
 
-想让 CI 顺便产出签名的 release 包，去仓库 Settings → Secrets 配 `KEYSTORE_BASE64`（keystore 文件的 base64 文本）、`KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`。仅 push 和手动触发时会使用签名材料，PR 和每周检查只构建 debug 包；签名材料在构建结束后清理。
+想让 CI 产出签名 release 包，去仓库 Settings → Secrets 配 `KEYSTORE_BASE64`（原始 keystore 文件的 base64 文本）、`KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`。仅 push 和手动触发时会使用签名材料；PR、每周检查及缺少签名配置的运行会单独上传 `MindBellPomodoro-release-unsigned-apk`，未签名 APK 不能直接安装。签名材料在构建结束后清理。正式升级必须沿用原密钥。
 
 ### 依赖维护
 
@@ -126,7 +130,7 @@ Dependabot 每周一北京时间 09:00 检查 Gradle 依赖与 GitHub Actions，
 
 ## 状态
 
-本机用 JDK 21 + Android SDK 35 + Gradle 8.9 编译通过，`assembleDebug`、`assembleRelease`、`testDebugUnitTest`（20 个用例）都没问题，release 包用独立 keystore 签名后发在 Releases。
+1.0.4 正在进行最终构建与回归验证，结果见 [发布说明](docs/release-1.0.4.md)。原始签名密钥尚未恢复，因此正式稳定版仍为 1.0.3。JVM 测试不能代替真机锁屏、Doze、厂商最近任务管理与硬件音频检查。
 
 ## 许可
 

@@ -59,18 +59,18 @@ class BellViewModel(
     }
 
     // ----- controls (each targets its own session -> independent state) -----
-    fun startInterval() = run {
-        viewModelScope.launch { controller.startIntervalBell() }
+    fun startInterval() = viewModelScope.launch {
+        controller.startIntervalBell()
         ensureService()
     }
 
-    fun startMeditation() = run {
-        viewModelScope.launch { controller.startMeditation() }
+    fun startMeditation() = viewModelScope.launch {
+        controller.startMeditation()
         ensureService()
     }
 
-    fun startRandom() = run {
-        viewModelScope.launch { controller.startRandomMindful() }
+    fun startRandom() = viewModelScope.launch {
+        controller.startRandomMindful()
         ensureService()
     }
 
@@ -78,8 +78,8 @@ class BellViewModel(
         controller.pause(type)
     }
 
-    fun resume(type: SessionType) = run {
-        viewModelScope.launch { controller.resume(type) }
+    fun resume(type: SessionType) = viewModelScope.launch {
+        controller.resume(type)
         ensureService()
     }
 

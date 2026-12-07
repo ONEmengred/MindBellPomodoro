@@ -3,7 +3,9 @@ package com.mindfulfocus.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -32,7 +34,19 @@ class BellPlayer(
         )
         .build()
 
+    private val playbackLock = Any()
     private val loaded = HashMap<BellSound, Int>()
+    private val rawDurationsMs = HashMap<BellSound, Long>()
+    private val streams = mutableMapOf<Int, Long>()
+    private var released = false
+
+    /** SoundPool has no completion callback; expire known clips using monotonic time. */
+    val hasActivePlayback: Boolean
+        get() = synchronized(playbackLock) {
+            val now = SystemClock.elapsedRealtime()
+            streams.entries.removeAll { it.value <= now }
+            streams.isNotEmpty() || synth.hasActivePlayback
+        }
 
     init {
         BellSound.entries.forEach { bell ->
@@ -41,23 +55,57 @@ class BellPlayer(
             )
             if (resId != 0) {
                 loaded[bell] = soundPool.load(context, resId, 1)
+                rawDurationMs(resId)?.let { rawDurationsMs[bell] = it }
             }
         }
     }
 
     /** Play [sound] at [volumePercent] (0..100) on the media stream. */
-    fun play(sound: BellSound, volumePercent: Int) {
+    fun play(sound: BellSound, volumePercent: Int) = synchronized(playbackLock) {
+        if (released) return@synchronized
         val id = loaded[sound]
         if (id != null) {
             val vol = (volumePercent.coerceIn(0, 100) / 100f)
-            soundPool.play(id, vol, vol, 1, 0, 1f)
+            val stream = soundPool.play(id, vol, vol, 1, 0, 1f)
+            if (stream != 0) {
+                // Unknown metadata must not let the service retire over a playing clip.
+                streams[stream] = rawDurationsMs[sound]?.let {
+                    SystemClock.elapsedRealtime() + it + 250L
+                } ?: Long.MAX_VALUE
+            }
         } else {
             synth.playBell(sound, volumePercent)
         }
+        Unit
     }
 
-    fun release() {
-        soundPool.release()
+    /** Silence current playback while keeping this application-scoped player reusable. */
+    fun stopAll() = synchronized(playbackLock) {
+        if (!released) streams.keys.forEach { stream -> runCatching { soundPool.stop(stream) } }
+        streams.clear()
+        synth.stopAll()
+    }
+
+    private fun rawDurationMs(resId: Int): Long? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            context.resources.openRawResourceFd(resId)?.use { descriptor ->
+                retriever.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.takeIf { it > 0L }
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+
+    fun release() = synchronized(playbackLock) {
+        if (!released) {
+            released = true
+            streams.clear()
+            soundPool.release()
+        }
+        synth.stopAll()
     }
 }
 
@@ -79,9 +127,16 @@ class VibrationManager(private val context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    fun vibrate() {
-        val v = vibrator ?: return
-        if (!v.hasVibrator()) return
+    private val vibrationLock = Any()
+
+    fun cancel() = synchronized(vibrationLock) {
+        vibrator?.cancel()
+        Unit
+    }
+
+    fun vibrate() = synchronized(vibrationLock) {
+        val v = vibrator ?: return@synchronized
+        if (!v.hasVibrator()) return@synchronized
         // A single soft pulse: meditation bells shouldn't buzz like an alarm clock.
         val pattern = longArrayOf(0, 180, 120, 180)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

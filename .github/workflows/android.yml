@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'fix/**' ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
@@ -42,7 +42,10 @@ jobs:
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
 
-      - name: Unit tests (timer engine)
+      - name: Lint debug
+        run: gradle :app:lintDebug --no-daemon --console=plain
+
+      - name: Unit tests (timer and lifecycle regressions)
         run: gradle :app:testDebugUnitTest --no-daemon --console=plain
 
       - name: Assemble debug APK
@@ -65,8 +68,7 @@ jobs:
             echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
           } > keystore.properties
 
-      - name: Assemble release APK
-        if: env.HAS_KEYSTORE == 'true'
+      - name: Assemble release APK (unsigned without signing config)
         run: gradle :app:assembleRelease --no-daemon --console=plain
 
       - name: Upload debug APK
@@ -83,6 +85,22 @@ jobs:
           name: MindBellPomodoro-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Upload unsigned release APK
+        if: env.HAS_KEYSTORE != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindBellPomodoro-release-unsigned-apk
+          path: app/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
 
       - name: Upload test report
         if: always()

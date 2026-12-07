@@ -4,8 +4,8 @@
 
 - Dependabot 每周一北京时间 09:00 检查 Gradle 和 GitHub Actions，发现版本更新后提交 PR，每类最多同时保留 5 个版本更新 PR。
 - Kotlin 插件与 KSP 放在同一组；Room 与 Lifecycle 的组件分别分组。分组用于一起审查，不保证版本自动兼容。
-- Android CI 在主分支 push、面向主分支的 PR、`v*` 标签、手动触发及每周一北京时间 09:00 运行，执行 JVM 单元测试与 debug APK 构建。GitHub 的计划任务可能延迟；长期无活动的公共仓库计划任务可能被平台暂停。
-- 重复运行按工作流与分支取消旧任务。PR 和计划任务不会还原发布签名材料，push/手动运行仅在配置签名 secrets 后构建签名 release APK，最后清理临时材料。
+- Android CI 在主分支 push、面向主分支的 PR、`v*` 标签、手动触发及每周一北京时间 09:00 运行，执行 lint、JVM 单元测试与 debug/release APK 构建。GitHub 的计划任务可能延迟；长期无活动的公共仓库计划任务可能被平台暂停。
+- 重复运行按工作流与分支取消旧任务。PR 和计划任务不会还原发布签名材料；缺少签名配置时单独上传明确标注的未签名 release APK，它不能直接安装。push/手动运行仅在配置原始签名 secrets 后构建签名 release APK，最后清理临时材料。
 
 ## 更新与合入
 

@@ -19,6 +19,29 @@ class TimerEngineTest {
     private val minute = 60_000L
 
     @Test
+    fun blindBoxResumeDoesNotDoubleCountFocusBeforeTaskRemoval() {
+        val initial = SessionSnapshot(
+            type = SessionType.RANDOM_MINDFUL,
+            status = RunStatus.RUNNING,
+            randomPhase = RandomPhase.FOCUS,
+            phaseTotalMs = 3 * minute,
+            phaseEndEpochMs = base + 3 * minute,
+            runStartedEpochMs = base,
+            focusAccumulatedMs = 2 * minute
+        )
+        val paused = TimerEngine.pause(initial, base + minute)
+        assertEquals(3 * minute, paused.focusMs(base + 10 * minute))
+        val resumed = TimerEngine.resume(paused, base + 10 * minute)
+        assertEquals(3 * minute, resumed.focusMs(base + 10 * minute))
+        val stopped = SessionAccounting.draftsForStop(resumed, base + 11 * minute)
+        assertEquals(4 * minute, stopped.focuses.single().focusedMs)
+        val pausedAgain = TimerEngine.pause(resumed, base + 11 * minute)
+        val resumedAgain = TimerEngine.resume(pausedAgain, base + 20 * minute)
+        assertEquals(4 * minute, resumedAgain.focusMs(base + 20 * minute))
+        assertEquals(5 * minute, resumedAgain.focusMs(resumedAgain.phaseEndEpochMs))
+    }
+
+    @Test
     fun intervalBell_schedulesFirstBellAfterInterval() {
         val settings = IntervalBellSettings(
             intervalMinutes = 10,

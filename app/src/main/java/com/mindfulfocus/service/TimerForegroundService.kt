@@ -15,6 +15,8 @@ import com.mindfulfocus.core.SessionSnapshot
 import com.mindfulfocus.core.SessionType
 import com.mindfulfocus.core.TimerEngine
 import com.mindfulfocus.core.TimerEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -67,7 +69,13 @@ class TimerForegroundService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        // If the user swipes the task away, don't kill the timer: restart sticky.
+        // Process death and explicit task removal have different semantics. The
+        // durable barrier prevents sticky restarts from reviving a removed task.
+        if (container.taskRemovalState.isStopped) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -77,12 +85,18 @@ class TimerForegroundService : LifecycleService() {
             while (isActive) {
                 var retire = false
                 try {
-                    val events = controller.tickAll()
+                    // Complete the snapshot/history pair even if task removal cancels
+                    // the loop while Room/DataStore is suspended. Cleanup takes the same mutex.
+                    val events = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        controller.tickAll()
+                    }
                     DiagLog.tick()
                     handleEvents(events)
                     refreshOngoing()
                     syncAlarm()
                     retire = nothingLeftToTick()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     // Never let one bad tick kill the loop — but do record why.
                     DiagLog.error("tick", e)
@@ -111,7 +125,7 @@ class TimerForegroundService : LifecycleService() {
             it.status == RunStatus.RUNNING ||
                 (it.status == RunStatus.PAUSED && it.elapsedAccumulatedMs > 0L)
         }
-        if (active) {
+        if (active || container.taskRemovalState.testAlarmAt > 0L || controller.hasActivePlayback) {
             hasSeenWork = true
             idleTicks = 0
             return false
@@ -205,9 +219,23 @@ class TimerForegroundService : LifecycleService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping the app away may kill the process. The system keeps our alarm, so the
-        // session still comes back on time; just record it for the self-check page.
-        DiagLog.note("任务被划掉（闹钟仍保留）")
+        // Persist the cutoff synchronously, before Android can kill this process.
+        // Do not tie cleanup to lifecycleScope: stopSelf destroys that scope.
+        controller.requestTaskRemoval()
+        tickJob?.cancel()
+        AlarmScheduler.cancelAll(this)
+        notifier.cancelAlerts()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        (application as MindFocusApp).applicationScope.launch(Dispatchers.IO) {
+            try {
+                controller.finishTaskRemoval()
+            } catch (e: Exception) {
+                // The durable pending marker retries on the next UI/alarm/boot entry.
+                DiagLog.error("task removal cleanup", e)
+            }
+        }
+        stopSelf()
+        DiagLog.note("任务被划掉：停止计时并取消闹钟")
         super.onTaskRemoved(rootIntent)
     }
 
