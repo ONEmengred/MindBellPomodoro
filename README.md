@@ -89,15 +89,15 @@ app/src/test/java/com/mindfulfocus/core/TimerEngineTest.kt   计时逻辑单元�
 
 ## 构建
 
-需要 JDK 17 以上和 Android SDK 35。
+需要 JDK 17 以上、Android SDK 35 和 Gradle 8.9。仓库尚未包含完整 Gradle Wrapper，安装 Gradle 后可直接运行：
 
 ```bash
-./gradlew :app:assembleDebug
-./gradlew :app:assembleRelease
-./gradlew :app:testDebugUnitTest
+gradle :app:assembleDebug
+gradle :app:assembleRelease
+gradle :app:testDebugUnitTest
 ```
 
-仓库里没放 `gradle-wrapper.jar`，只有版本号。用命令行时先 `gradle wrapper --gradle-version 8.9` 生成一次，或者直接用系统装的 Gradle 8.9。
+如果希望使用 `./gradlew`，先用已安装的 Gradle 执行 `gradle wrapper --gradle-version 8.9` 生成 Wrapper。
 
 版本：AGP 8.7.2 / Kotlin 2.0.21 / Compose BOM 2024.10.01 / KSP 2.0.21-1.0.28 / Gradle 8.9。
 
@@ -116,9 +116,13 @@ keyPassword=******
 
 ### CI
 
-`.github/workflows/android.yml` 在每次 push 或 PR 到 main 时跑单元测试和 `assembleDebug`，把 APK 和测试报告作为 artifact 上传。
+`.github/workflows/android.yml` 在每次 push 或 PR 到 main、推送 `v*` 标签及手动触发时跑单元测试和 `assembleDebug`，把 APK 和测试报告作为 artifact 上传；每周一北京时间 09:00 也会对主分支执行一次检查。同一分支的新运行会取消尚未完成的旧运行。
 
-想让 CI 顺便产出签名的 release 包，去仓库 Settings → Secrets 配 `KEYSTORE_BASE64`（keystore 文件的 base64 文本）、`KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`，工作流会自动多跑一步。
+想让 CI 顺便产出签名的 release 包，去仓库 Settings → Secrets 配 `KEYSTORE_BASE64`（keystore 文件的 base64 文本）、`KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`。仅 push 和手动触发时会使用签名材料，PR 和每周检查只构建 debug 包；签名材料在构建结束后清理。
+
+### 依赖维护
+
+Dependabot 每周一北京时间 09:00 检查 Gradle 依赖与 GitHub Actions，自动提交更新 PR，每类最多同时保留 5 个版本更新 PR。Kotlin 插件与 KSP、Room 各组件、Lifecycle 各组件分别分组，便于一起检查兼容性。更新通过单元测试和 debug 构建后再评估合入；涉及 AGP、Gradle、Kotlin/KSP、SDK 或数据库的升级，还需核对兼容矩阵及设备回归。详细约定见 [维护说明](docs/maintenance.md)。
 
 ## 状态
 
