@@ -72,7 +72,7 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon --console=plain
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MindBellPomodoro-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -80,7 +80,7 @@ jobs:
 
       - name: Upload release APK
         if: env.HAS_KEYSTORE == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MindBellPomodoro-release-apk
           path: app/build/outputs/apk/release/*.apk
@@ -88,7 +88,7 @@ jobs:
 
       - name: Upload unsigned release APK
         if: env.HAS_KEYSTORE != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MindBellPomodoro-release-unsigned-apk
           path: app/build/outputs/apk/release/*-unsigned.apk
@@ -96,7 +96,7 @@ jobs:
 
       - name: Upload lint report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lint-report
           path: app/build/reports/lint-results-debug.*
@@ -104,7 +104,7 @@ jobs:
 
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-report
           path: app/build/reports/tests/testDebugUnitTest
