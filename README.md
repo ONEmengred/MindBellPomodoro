@@ -120,9 +120,11 @@ keyPassword=******
 
 ### CI
 
-`.github/workflows/android.yml` 在每次 push 或 PR 到 main、推送 `v*` 标签及手动触发时执行 `lintDebug`、单元测试、`assembleDebug` 和 `assembleRelease`，上传 APK、lint 和测试报告；每周一北京时间 09:00 也会对主分支执行一次检查。同一分支的新运行会取消尚未完成的旧运行。
+`.github/workflows/android.yml` 在 push 到 `main` 或 `fix/**`、面向 `main` 的 PR、推送 `v*` 标签、手动触发及每周一北京时间 09:00 执行。工作流先运行合成数据签名保护测试，再检查仓库、事件、引用和检出提交；之后执行 `lintDebug`、JVM 单元测试、debug 构建与 release 构建。PR、计划任务及普通修复分支不会还原签名 secrets。
 
-想让 CI 产出签名 release 包，去仓库 Settings → Secrets 配 `KEYSTORE_BASE64`（原始 keystore 文件的 base64 文本）、`KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`。仅 push 和手动触发时会使用签名材料；PR、每周检查及缺少签名配置的运行会单独上传 `MindBellPomodoro-release-unsigned-apk`，未签名 APK 不能直接安装。签名材料在构建结束后清理。正式升级必须沿用原密钥。
+签名只允许受信任的 `main` push/手动运行或稳定版本标签使用。稳定标签与手动勾选 `require_release_signing` 时必须签名，缺少原始密钥或任一配置都会失败关闭；普通 main 构建可生成明确标注的未签名 release 产物。只有通过官方证书和 APK v2 验证的 release 才以签名产物上传。Debug 包和未签名包都不是可覆盖正式版的安装包。签名临时文件在工作流结束时清理。
+
+如已取得并验证原版签名材料，仓库 Secrets 需完整配置 `KEYSTORE_BASE64`（原始 keystore 的标准 Base64）以及 `KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`。CI 会检查别名包含私钥条目且证书 SHA-256 与官方版本匹配。不要用新生成的证书替代原密钥；配置前先阅读[签名恢复记录](docs/signing-recovery.md)。
 
 ### 依赖维护
 
@@ -130,7 +132,7 @@ Dependabot 每周一北京时间 09:00 检查 Gradle 依赖与 GitHub Actions，
 
 ## 状态
 
-1.0.4 正在进行最终构建与回归验证，结果见 [发布说明](docs/release-1.0.4.md)。原始签名密钥尚未恢复，因此正式稳定版仍为 1.0.3。JVM 测试不能代替真机锁屏、Doze、厂商最近任务管理与硬件音频检查。
+源码版本为 1.0.4（versionCode 5），本地 JVM 回归测试与签名 guard 测试已通过；CI 签名流程采用失败关闭策略。原始兼容签名私钥尚未恢复，当前稳定下载仍是 1.0.3。未签名或 debug 构建不能作为正式升级包。JVM 测试不能代替真机锁屏、Doze、厂商最近任务管理与硬件音频检查。签名恢复范围与证据见[恢复记录](docs/signing-recovery.md)，构建证据和限制见[1.0.4 发布说明](docs/release-1.0.4.md)。
 
 ## 许可
 
