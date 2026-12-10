@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      require_release_signing:
+        description: Require the original release key (fail if unavailable)
+        type: boolean
+        required: false
+        default: false
   schedule:
     # Monday 09:00 Asia/Shanghai; scheduled runs use the default branch.
     - cron: '0 1 * * 1'
@@ -19,10 +25,8 @@ permissions:
   contents: read
 
 env:
-  # 仓库里没有 gradle-wrapper.jar（只用 Gradle 版本号描述），CI 用 setup-gradle 提供 gradle
+  # The repository has no complete Gradle Wrapper; setup-gradle supplies Gradle.
   GRADLE_VERSION: '8.9'
-  # Only push/manual runs may use release signing material.
-  HAS_KEYSTORE: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.KEYSTORE_BASE64 != '' }}
 
 jobs:
   build:
@@ -30,6 +34,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test signing guard (synthetic fixtures only)
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Determine signing policy and verify checkout
+        id: policy
+        env:
+          REQUIRE_RELEASE_SIGNING: ${{ inputs.require_release_signing && 'true' || 'false' }}
+        run: python3 scripts/ci_signing_guard.py policy
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -42,6 +58,12 @@ jobs:
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35 and Build Tools 35.0.0
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
       - name: Lint debug
         run: gradle :app:lintDebug --no-daemon --console=plain
 
@@ -51,47 +73,52 @@ jobs:
       - name: Assemble debug APK
         run: gradle :app:assembleDebug --no-daemon --console=plain
 
-      - name: Restore signing config
-        if: env.HAS_KEYSTORE == 'true'
+      # Only this step receives secrets, after policy and checkout checks pass.
+      - name: Restore and verify original signing key
+        id: signing
+        if: steps.policy.outputs.trusted == 'true'
         env:
+          REQUIRE_RELEASE_SIGNING: ${{ steps.policy.outputs.required }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
           KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/keystore"
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore/release.jks"
-          {
-            echo "storeFile=$RUNNER_TEMP/keystore/release.jks"
-            echo "storePassword=$KEYSTORE_STORE_PASSWORD"
-            echo "keyAlias=$KEYSTORE_KEY_ALIAS"
-            echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
-          } > keystore.properties
+        run: python3 scripts/ci_signing_guard.py prepare
 
-      - name: Assemble release APK (unsigned without signing config)
-        run: gradle :app:assembleRelease --no-daemon --console=plain
+      - name: Assemble release APK
+        env:
+          REQUIRE_RELEASE_SIGNING: ${{ (steps.policy.outputs.required == 'true' || steps.signing.outputs.enabled == 'true') && 'true' || 'false' }}
+        run: gradle :app:assembleRelease -PrequireReleaseSigning="$REQUIRE_RELEASE_SIGNING" --no-daemon --console=plain
+
+      - name: Verify release APK against official certificate
+        id: verify
+        if: steps.signing.outputs.enabled == 'true'
+        run: >-
+          python3 scripts/ci_signing_guard.py verify-apk
+          --apk app/build/outputs/apk/release/app-release.apk
+          --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: MindBellPomodoro-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Upload release APK
-        if: env.HAS_KEYSTORE == 'true'
+      - name: Upload verified release APK
+        if: steps.verify.outputs.verified == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: MindBellPomodoro-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload unsigned release APK
-        if: env.HAS_KEYSTORE != 'true'
+        if: steps.signing.outputs.enabled != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: MindBellPomodoro-release-unsigned-apk
-          path: app/build/outputs/apk/release/*-unsigned.apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
 
       - name: Upload lint report
@@ -111,5 +138,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Clean up signing material
-        if: always() && env.HAS_KEYSTORE == 'true'
-        run: rm -f keystore.properties "$RUNNER_TEMP/keystore/release.jks"
+        if: always() && steps.signing.outputs.directory != ''
+        env:
+          SIGNING_DIRECTORY: ${{ steps.signing.outputs.directory }}
+        run: python3 scripts/ci_signing_guard.py cleanup

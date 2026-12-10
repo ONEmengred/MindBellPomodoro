@@ -16,7 +16,7 @@
 
 本次最终代码的 JVM 回归测试共 68 项，0 失败、0 错误、0 跳过：计时引擎 25 项、会话结算 15 项、番茄持久化 8 项、任务移除与服务生命周期 20 项。测试使用 JDK 17 / Gradle 8.9 / Android SDK 35，生命周期测试使用 Robolectric API 28。
 
-已使用 JDK 17 / Gradle 8.9 / Android SDK 35 完成 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease`，退出码 0，`BUILD SUCCESSFUL in 1m 31s`。lint 报告为 0 Error/Fatal、21 项 Warning；其中旧版 Navigation 自定义 lint 检查因 API 不兼容被跳过，构建还输出 Kotlin analysis API 与状态栏颜色弃用警告，因此不代表所有静态检查均已覆盖。
+已使用 JDK 17 / Gradle 8.9 / Android SDK 35 完成 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease`；本次保留的构建完成通知确认退出码 0，但构建日志不可用，因此不记录耗时或未能独立核实的日志行。独立解析报告确认 68 项 JVM 测试全部通过，lint 为 0 Error/Fatal、21 项 Warning；旧版 Navigation 自定义 lint 检查因 API 不兼容被跳过，另有 Kotlin analysis API 与状态栏颜色弃用警告，不代表完整静态检查覆盖。签名 guard 的 23 项合成数据测试也通过。Gradle 8.9 的五项签名边界检查也通过：缺少必需配置、非法布尔参数、不完整配置、非文件 storeFile 均按预期失败，可选且无配置时成功。边界检查使用抽取自当前构建配置的独立合成工程；远端 PR CI 与合并后 main CI 另行核验。
 
 两份 APK 的版本元数据均为 `1.0.4` / versionCode `5`。本地构建产物：
 
@@ -29,7 +29,7 @@
 
 ## 签名与下载状态
 
-当前仍未取得原版签名私钥；仓库 Actions 未配置签名 secrets。本次不发布声称可覆盖升级的正式签名包。
+当前仍未取得原版签名私钥；2026-12-10 发布前审计确认仓库 Actions 签名 secrets 和环境数量均为 0。本次不发布声称可覆盖升级的正式签名包。
 
 - `MindBellPomodoro-1.0.4-debug.apk`：调试签名的测试包，不能覆盖使用原版签名的 1.0.3。请在没有正式版数据的测试设备或模拟器上使用。
 - `MindBellPomodoro-1.0.4-release-unsigned.apk`：供检查或使用原始密钥签名的 release 构建，未签名时不能直接安装。
