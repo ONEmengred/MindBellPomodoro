@@ -9,15 +9,42 @@ plugins {
 }
 
 // 签名信息放在工程根目录的 keystore.properties（不进仓库）。
-// 文件不存在时照样能构建，release 产物只是不签名（CI 上就是这种情况）。
+// 正式构建使用 -PrequireReleaseSigning=true；普通开发仍允许未签名 release。
 val keystorePropsFile = rootProject.file("keystore.properties")
+check(!keystorePropsFile.exists() || keystorePropsFile.isFile) {
+    "keystore.properties must be a regular file"
+}
 val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) {
+    if (keystorePropsFile.isFile) {
         keystorePropsFile.inputStream().use { load(it) }
     }
 }
-val hasReleaseSigning = keystorePropsFile.exists() &&
-    !keystoreProps.getProperty("storeFile").isNullOrBlank()
+val requiredSigningProperties = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val missingSigningProperties = requiredSigningProperties.filter {
+    keystoreProps.getProperty(it).isNullOrBlank()
+}
+val requireReleaseSigning = when (providers.gradleProperty("requireReleaseSigning").orNull) {
+    null, "false" -> false
+    "true" -> true
+    else -> throw GradleException("requireReleaseSigning must be true or false")
+}
+if (keystorePropsFile.isFile && missingSigningProperties.isNotEmpty()) {
+    throw GradleException(
+        "keystore.properties is incomplete; missing: ${missingSigningProperties.joinToString()}",
+    )
+}
+val releaseStoreFile = if (keystorePropsFile.isFile) {
+    rootProject.file(keystoreProps.getProperty("storeFile"))
+} else {
+    null
+}
+if (releaseStoreFile != null && (!releaseStoreFile.isFile || !releaseStoreFile.canRead())) {
+    throw GradleException("Release signing storeFile must be a readable regular file")
+}
+val hasReleaseSigning = releaseStoreFile != null
+if (requireReleaseSigning && !hasReleaseSigning) {
+    throw GradleException("Release signing is required; provide a complete keystore.properties and original keystore")
+}
 
 android {
     namespace = "com.mindfulfocus"
@@ -36,7 +63,7 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storeFile = releaseStoreFile
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")

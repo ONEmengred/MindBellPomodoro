@@ -22,3 +22,18 @@ _android_sdk/
 keystore.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pkcs12
+*.base64
+*.base64.txt
+*.jks.base64
+keystore-backup/
+**/keystore-backup/
+*.bak
+*.backup
+
+# Python and local test scratch
+__pycache__/
+*.pyc
+.pytest_cache/
