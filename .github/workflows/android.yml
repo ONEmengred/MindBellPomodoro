@@ -60,6 +60,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Google no longer serves the legacy tools package in the v3 default.
+          packages: 'platform-tools'
 
       - name: Install Android SDK 35 and Build Tools 35.0.0
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
