@@ -59,7 +59,7 @@ jobs:
           gradle-version: ${{ env.GRADLE_VERSION }}
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           # Google no longer serves the legacy tools package in the v3 default.
           packages: 'platform-tools'
